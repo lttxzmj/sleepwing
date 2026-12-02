@@ -43,6 +43,10 @@ mkdir -p "$release_dir"
 
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$app_dir"
 /usr/bin/codesign -d --entitlements :- "$app_dir" >"$entitlements_path" 2>/dev/null || true
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.automation.apple-events' "$entitlements_path" 2>/dev/null)" != true ]; then
+  echo "Signed app is missing the Apple Events entitlement for terminal task return." >&2
+  exit 1
+fi
 if /usr/libexec/PlistBuddy -c "Print :com.apple.security.get-task-allow" "$entitlements_path" 2>/dev/null \
   | /usr/bin/grep -qi true; then
   echo "Release signing must not include com.apple.security.get-task-allow." >&2

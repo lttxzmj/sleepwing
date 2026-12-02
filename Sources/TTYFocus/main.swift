@@ -38,10 +38,10 @@ enum TTYFocus {
         case .pane(let paneID, let app):
             print("selected tmux pane \(paneID) and focused its \(app) tab")
             exit(0)
-        case .paneOnlyDetached(let paneID):
+        case .paneOnly(let paneID):
             // Honest partial success: the pane is now the active one, so a
             // later attach lands on it, but nothing was brought to the front.
-            print("selected tmux pane \(paneID); its session is detached, nothing to focus")
+            print("selected tmux pane \(paneID); its terminal tab was not focused")
             exit(3)
         case .notFound:
             FileHandle.standardError.write(Data(
@@ -54,7 +54,7 @@ enum TTYFocus {
     enum Outcome {
         case tab(app: String)
         case pane(paneID: String, app: String)
-        case paneOnlyDetached(paneID: String)
+        case paneOnly(paneID: String)
         case notFound
     }
 
@@ -74,18 +74,25 @@ enum TTYFocus {
               )
         else { return .notFound }
 
-        // Ids are %N / $N, validated by the locator, and reach tmux through
-        // argv — never a shell, never an AppleScript string.
-        _ = output(of: tmux, ["select-window", "-t", route.paneID])
-        _ = output(of: tmux, ["select-pane", "-t", route.paneID])
-
-        guard let clientTTY = route.clientTTYName else {
-            return .paneOnlyDetached(paneID: route.paneID)
+        var focusedApp: String?
+        let outcome = TmuxPaneLocator.returnToPane(
+            route: route,
+            expectedTTY: ttyName,
+            run: { output(of: tmux, $0) },
+            focus: {
+                focusedApp = focusDirectTab(device: "/dev/\($0)")
+                return focusedApp != nil
+            }
+        )
+        switch outcome {
+        case .focused:
+            guard let focusedApp else { return .notFound }
+            return .pane(paneID: route.paneID, app: focusedApp)
+        case .paneSelected:
+            return .paneOnly(paneID: route.paneID)
+        case .notLocated:
+            return .notFound
         }
-        if let app = focusDirectTab(device: "/dev/\(clientTTY)") {
-            return .pane(paneID: route.paneID, app: app)
-        }
-        return .paneOnlyDetached(paneID: route.paneID)
     }
 
     private static func focusDirectTab(device: String) -> String? {
@@ -109,14 +116,15 @@ enum TTYFocus {
              selected and its tab focused
           1  nothing owns that device — fall back to activating the app
           2  the argument is not a tty device name
-          3  a tmux pane was selected but its session is detached, so
-             nothing could be brought to the front
+          3  a tmux pane was selected, but its terminal tab was not focused
 
         Typical use, from an agent hook that knows its own tty:
           ttyfocus "$(ps -o tty= -p $PPID | tr -d ' ')" || open -a iTerm
 
-        MIT. Extracted from Sleepwing (https://github.com/lttxzmj/sleepwing),
-        which needs it to send you back to the agent that is waiting on you.
+        Part of Sleepwing (https://github.com/lttxzmj/sleepwing), which needs
+        this to send you back to the agent that is waiting on you. Licensed
+        under the repository's LICENSE.md (Functional Source License 1.1,
+        MIT Future License) — not MIT today.
         """)
     }
 

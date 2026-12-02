@@ -1810,6 +1810,22 @@ import Testing
     )
 }
 
+@Test func taskLabelsIgnoreCodexClientEnvelopes() {
+    let reply = """
+    <send_user_message_question_reply>
+    [{"question":"Is the menu open?","answer":"QA response"}]
+    </send_user_message_question_reply>
+    """
+    for kind: AgentTaskLabelKind in [.prompt, .title] {
+        #expect(AgentTaskLabelNormalizer.normalize(reply, kind: kind) == nil)
+        #expect(AgentTaskLabelNormalizer.normalize("<send_user_message_question_reply>", kind: kind) == nil)
+    }
+    #expect(AgentTaskLabelNormalizer.normalize("%3Csend_user_message_question_reply%3E", kind: .prompt) == nil)
+    #expect(AgentTaskLabelNormalizer.normalize("<environment_context>\nPrivate workspace\n</environment_context>", kind: .prompt) == nil)
+    #expect(AgentTaskLabelNormalizer.normalize("\(reply)\n请检查任务跳转", kind: .prompt) == "检查任务跳转")
+    #expect(AgentTaskLabelNormalizer.normalize("Fix <div> layout", kind: .title) == "Fix <div> layout")
+}
+
 @Test func unreadableCodexPromptFallsBackToTheWorkspaceLabel() throws {
     let raw = Data(#"""
     {
@@ -2097,6 +2113,10 @@ import Testing
     #expect(extensionSource.contains(#"pi.on("agent_end""#))
     #expect(extensionSource.contains(#"pi.on("agent_settled""#))
     #expect(extensionSource.contains(#"pi.on("session_shutdown""#))
+    #expect(!extensionSource.contains(#"pi.on("session_start""#))
+    #expect(extensionSource.contains(#"child.once("close", finish)"#))
+    #expect(extensionSource.contains(#"sendLiveness(ctx, "AgentHeartbeat")"#))
+    #expect(extensionSource.contains("heartbeat.unref()"))
     // Turn and tool boundaries keep long single-loop runs visibly working,
     // but they are throttled and never redefine the completion boundary.
     #expect(extensionSource.contains(#"pi.on("turn_start""#))

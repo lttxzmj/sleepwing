@@ -107,7 +107,7 @@ public enum HookEventAdapter {
                 phase = .failed
             case "agentsettled", "stop":
                 phase = .done
-            case "agentstart", "agentend", "turnstart", "turnend",
+            case "agentstart", "agentheartbeat", "agentend", "turnstart", "turnend",
                  "toolexecutionstart", "toolexecutionend":
                 phase = .working
             default:

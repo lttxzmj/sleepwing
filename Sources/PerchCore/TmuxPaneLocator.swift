@@ -42,6 +42,72 @@ public enum TmuxPaneLocator {
         }
     }
 
+    public enum ReturnOutcome: Equatable, Sendable {
+        case notLocated
+        case paneSelected
+        case focused
+    }
+
+    public struct TaskReturn: Equatable {
+        public let outcome: ReturnOutcome
+        public let paneID: String?
+    }
+
+    public static func returnToTask(
+        ttyName: String,
+        run: ([String]) -> String?,
+        focus: (String) -> Bool
+    ) -> TaskReturn {
+        guard self.ttyName(fromDevicePath: ttyName) == ttyName else {
+            return TaskReturn(outcome: .notLocated, paneID: nil)
+        }
+        // A pane TTY is not owned by an outer terminal tab. Looking it up
+        // there first can block pane selection on an unresponsive terminal.
+        if let panes = run(["list-panes", "-a", "-F", "#{pane_tty}\t#{pane_id}\t#{session_id}"]),
+           let pane = parsePanes(panes).first(where: { $0.ttyName == ttyName }) {
+            let clients = run(["list-clients", "-F", "#{client_tty}\t#{session_id}"]) ?? ""
+            let route = Route(
+                paneID: pane.paneID,
+                sessionID: pane.sessionID,
+                clientTTYName: parseClients(clients)[pane.sessionID]
+            )
+            let outcome = returnToPane(route: route, expectedTTY: ttyName, run: run, focus: focus)
+            return TaskReturn(outcome: outcome, paneID: outcome == .notLocated ? nil : pane.paneID)
+        }
+        return TaskReturn(outcome: focus(ttyName) ? .focused : .notLocated, paneID: nil)
+    }
+
+    public static func returnToPane(
+        route: Route,
+        expectedTTY: String,
+        run: ([String]) -> String?,
+        focus: (String) -> Bool
+    ) -> ReturnOutcome {
+        guard isIdentifier(route.paneID, sigil: "%"),
+              isIdentifier(route.sessionID, sigil: "$"),
+              ttyName(fromDevicePath: expectedTTY) == expectedTTY else {
+            return .notLocated
+        }
+        // A successful focus of the outer terminal proves nothing about
+        // the selected pane. Verify the active pane and its device first.
+        guard run(["select-window", "-t", route.paneID]) != nil,
+              run(["select-pane", "-t", route.paneID]) != nil,
+              let confirmation = run([
+                  "display-message", "-p", "-t", route.sessionID + ":",
+                  "#{pane_id}\t#{pane_tty}",
+              ]),
+              confirmation.trimmingCharacters(in: .newlines)
+                  == "\(route.paneID)\t/dev/\(expectedTTY)" else {
+            return .notLocated
+        }
+        guard let client = route.clientTTYName,
+              ttyName(fromDevicePath: client) == client,
+              focus(client) else {
+            return .paneSelected
+        }
+        return .focused
+    }
+
     public static func parsePanes(_ output: String) -> [Pane] {
         output.split(separator: "\n").compactMap { line in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)

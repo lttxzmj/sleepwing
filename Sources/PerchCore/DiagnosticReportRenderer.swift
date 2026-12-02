@@ -114,6 +114,7 @@ public enum DiagnosticReportRenderer {
         switch stage {
         case .receiverUnavailable: "receiver unavailable"
         case .notConnected: "not connected"
+        case .readyToCheck: "configured; local check pending"
         case .checking: "checking local connection"
         case .checkFailed: "connection check failed"
         case .awaitingRealState: "local connection ready; awaiting real task"

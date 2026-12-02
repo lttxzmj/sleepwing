@@ -31,7 +31,9 @@ final class CompanionWindowController: NSObject, NSWindowDelegate {
     private var pinnedWindowNumber: CGWindowID?
     private var pinnedProcessID: pid_t?
     private var pendingTargetSwitch: (pid: pid_t, since: Date)?
-    private var userOverrideUntil: Date?
+    private var pointerPressed = false
+    private var manuallyPlacedDuringWork = false
+    private var pendingDockFade: UUID?
     private var lastDockDiagnostic: String?
 
     /// `fraction` is 0...1 along the target window's top edge (0 = left
@@ -61,10 +63,16 @@ final class CompanionWindowController: NSObject, NSWindowDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: CompanionView(model: model, motion: motionModel))
+        panel.contentView = NSHostingView(rootView: CompanionView(
+            model: model,
+            motion: motionModel,
+            onPress: { [weak self] in self?.beginPointerPress() },
+            onMove: { [weak self] origin in self?.moveFromPointer(to: origin) },
+            onRelease: { [weak self] dragged in self?.endPointerPress(dragged: dragged) }
+        ))
         apply(size: model.companionSize, layer: model.companionLayer)
         restoreFrame(defaultSize: size)
         motionModel.updatePanelFrame(panel.frame, detectMovement: false)
@@ -169,9 +177,35 @@ final class CompanionWindowController: NSObject, NSWindowDelegate {
         requestedVisible = visible
         if visible {
             recoverToVisibleScreen()
+            panel.ignoresMouseEvents = false
             panel.orderFrontRegardless()
         } else {
+            cancelDockFade()
             panel.orderOut(nil)
+        }
+    }
+
+    func resetManualPlacement() {
+        manuallyPlacedDuringWork = false
+    }
+
+    private func beginPointerPress() {
+        pointerPressed = true
+        cancelDockFade()
+    }
+
+    private func moveFromPointer(to origin: CGPoint) {
+        guard requestedVisible, pointerPressed else { return }
+        if model?.shouldDockCompanionWindow == true { manuallyPlacedDuringWork = true }
+        resetDockState()
+        panel.setFrameOrigin(origin)
+    }
+
+    private func endPointerPress(dragged: Bool) {
+        pointerPressed = false
+        if dragged {
+            recoverToVisibleScreen()
+            persistPreferredDisplay()
         }
     }
 
@@ -180,12 +214,8 @@ final class CompanionWindowController: NSObject, NSWindowDelegate {
         // Docking beside an agent window moves the panel programmatically
         // every poll tick; only persist genuine user drags as the saved
         // position, or turning docking off would snap back to a stale spot.
-        guard !isProgrammaticMove else { return }
+        guard !isProgrammaticMove, !pointerPressed else { return }
         persistCurrentFrame()
-        // A move that isn't ours must be the user picking the panel up;
-        // back off from docking for a while instead of fighting their drag
-        // on the very next poll tick.
-        userOverrideUntil = Date().addingTimeInterval(15)
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
@@ -193,6 +223,7 @@ final class CompanionWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidChangeScreen(_ notification: Notification) {
+        guard !isProgrammaticMove, !pointerPressed else { return }
         persistPreferredDisplay()
         persistCurrentFrame()
     }
@@ -272,23 +303,22 @@ final class CompanionWindowController: NSObject, NSWindowDelegate {
     /// slowly patrol the window's top edge, rather than pinning it to a
     /// single fixed corner; leaves the panel exactly where it already is
     /// whenever no agent is working, no matching window is on screen, or
-    /// the user recently moved the panel by hand.
+    /// the user replaced the automatic position during this work period.
     ///
     /// The target window is whichever app the user was last actually
     /// working in (tracked by `FrontmostApplicationTracker`), not a fixed
     /// per-provider app name — a CLI agent's real window is whatever
     /// terminal is hosting it, which Perch cannot know in advance.
     private func applyWindowAnchorIfNeeded() {
-        if let userOverrideUntil, Date() < userOverrideUntil {
-            logDockDiagnostic("anchor: paused, user moved the panel recently")
-            return
-        }
+        let canDock = model?.shouldDockCompanionWindow == true
+        if !canDock { manuallyPlacedDuringWork = false }
+        guard !pointerPressed, !manuallyPlacedDuringWork else { return }
         guard requestedVisible else {
             logDockDiagnostic("anchor: skipped, companion is hidden")
             resetDockState()
             return
         }
-        guard model?.shouldDockCompanionWindow == true else {
+        guard canDock else {
             logDockDiagnostic("anchor: inactive (setting off, or no verified agent is working)")
             resetDockState()
             return
@@ -430,6 +460,7 @@ final class CompanionWindowController: NSObject, NSWindowDelegate {
     }
 
     private func resetDockState() {
+        cancelDockFade()
         setDocked(false)
         pinnedWindowNumber = nil
         pinnedProcessID = nil
@@ -438,20 +469,32 @@ final class CompanionWindowController: NSObject, NSWindowDelegate {
     }
 
     private func fadeToPosition(_ origin: NSPoint) {
-        isProgrammaticMove = true
+        let token = UUID()
+        pendingDockFade = token
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.18
             panel.animator().alphaValue = 0
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.pendingDockFade == token else { return }
+                self.pendingDockFade = nil
+                self.isProgrammaticMove = true
                 self.panel.setFrameOrigin(origin)
+                self.isProgrammaticMove = false
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.18
                     self.panel.animator().alphaValue = 1
                 }
-                self.isProgrammaticMove = false
             }
+        }
+    }
+
+    private func cancelDockFade() {
+        guard pendingDockFade != nil else { return }
+        pendingDockFade = nil
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().alphaValue = 1
         }
     }
 
@@ -512,6 +555,9 @@ final class CompanionWindowController: NSObject, NSWindowDelegate {
 private struct CompanionView: View {
     @ObservedObject var model: PerchModel
     @ObservedObject var motion: CompanionMotionModel
+    var onPress: () -> Void
+    var onMove: (CGPoint) -> Void
+    var onRelease: (Bool) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -561,36 +607,24 @@ private struct CompanionView: View {
                         .accessibilityLabel(model.uiText("chat.thinking"))
                 }
             }
-            // Two stacked onTapGesture modifiers recognize double-clicks
-            // unreliably on a movable borderless panel; an explicit
-            // exclusive combination makes the double-click win.
-            .gesture(
-                TapGesture(count: 2)
-                    .onEnded { model.companionPoked() }
-                    .exclusively(
-                        before: TapGesture().onEnded {
-                            model.companionDetailsVisible.toggle()
-                        }
-                    )
-            )
-            // Push-to-talk: hold still for 0.4 s to start listening, and
-            // the microphone lives exactly as long as the physical hold.
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.4, maximumDistance: 4)
-                    .sequenced(before: DragGesture(minimumDistance: 0))
-                    .onChanged { value in
-                        if case .second(true, nil) = value {
-                            model.beginVoiceCapture()
-                        }
-                    }
-                    .onEnded { _ in
-                        model.endVoiceCapture()
-                    }
-            )
+            .overlay {
+                CompanionInputOverlay(
+                    isVisible: model.companionVisible,
+                    onPress: onPress,
+                    onMove: onMove,
+                    onRelease: onRelease,
+                    onClick: { model.companionDetailsVisible.toggle() },
+                    onDoubleClick: { model.companionPoked() },
+                    onHold: { model.beginVoiceCapture() },
+                    onHoldEnd: { model.endVoiceCapture() }
+                )
+                .accessibilityHidden(true)
+            }
             .accessibilityAddTraits(.isButton)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Sleepwing, \(model.companionStatusText)")
             .accessibilityHint(model.uiText("companion.open_status"))
+            .accessibilityAction { model.companionDetailsVisible.toggle() }
             // Hidden while perched beside an agent window so the label
             // doesn't add visual footprint below the character and push it
             // further from the window's edge; an explicit tap for details
@@ -984,6 +1018,9 @@ private struct CompanionView: View {
             }.prefix(3)) { task in
                 taskRow(task, allowsActions: true)
             }
+            TaskReturnReceipt(model: model, tasks: model.taskInbox.filter {
+                !$0.isMuted && ($0.phase == .waitingForInput || $0.phase == .failed)
+            })
         }
         .bubbleSurface(
             color: PerchTheme.attention,

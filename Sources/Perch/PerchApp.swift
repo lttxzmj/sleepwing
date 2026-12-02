@@ -39,14 +39,20 @@ struct PerchApp: App {
 private struct PerchMenuView: View {
     @ObservedObject var model: PerchModel
     @Environment(\.dismiss) private var dismiss
+    @State private var showsRunningTasks = false
+    @State private var showsOtherTasks = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let tasks = model.taskInbox
+        let attention = tasks.filter { section(for: $0) == .attention }
+        let running = tasks.filter { section(for: $0) == .running }
+        let other = tasks.filter { section(for: $0) == .other }
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 CompanionCharacterView(
                     role: model.displayedCompanionRole,
                     state: model.companionPresentationState,
-                    diameter: 50,
+                    diameter: 40,
                     skin: model.companionSkin,
                     showsStateAccessory: false,
                     phase: model.phase,
@@ -63,7 +69,7 @@ private struct PerchMenuView: View {
                             .accessibilityHidden(true)
                         Text(model.statusText).font(.headline)
                     }
-                    if let detail = model.statusDetailText {
+                    if tasks.isEmpty, let detail = model.statusDetailText {
                         Text(detail)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -71,12 +77,25 @@ private struct PerchMenuView: View {
                     }
                 }
             }
-            if model.systemNotificationsSupported {
-                if !model.notificationAuthorizationDetermined {
-                    notificationInvitation
-                } else if model.notificationAuthorizationGranted == false {
-                    notificationWarning
+            if !attention.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    taskSectionTitle("task.menu.attention", count: attention.count)
+                    taskRows(attention)
                 }
+                .padding(8)
+                .background(PerchTheme.attention.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            }
+            if !running.isEmpty {
+                taskDisclosure("task.menu.running", tasks: running, isExpanded: $showsRunningTasks)
+            }
+            if !other.isEmpty {
+                taskDisclosure("task.menu.other", tasks: other, isExpanded: $showsOtherTasks)
+            }
+            TaskReturnReceipt(model: model, tasks: tasks)
+            if model.sleepProtectionActive {
+                Label("sleep.menu_indicator", systemImage: "moon.zzz")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             if !model.hookLostProviders.isEmpty {
                 hookLostWarning
@@ -84,130 +103,78 @@ private struct PerchMenuView: View {
             if model.codexNeedsActivation {
                 codexActivationWarning
             }
-            if !model.taskInbox.isEmpty {
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack {
-                        Text("task.inbox.title")
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        Text(
-                            model.uiText("task.inbox.count")
-                                .replacingOccurrences(
-                                    of: "{count}",
-                                    with: String(model.activeSessionCount)
-                                )
-                        )
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(model.taskInbox.prefix(5))) { task in
-                        taskRow(task)
-                    }
-                    if let notice = model.taskReturnNotice {
-                        Text(notice)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(10)
-                .perchCard(radius: 12)
-            }
-            sleepProtectionQuickControl
-            Divider()
-            HStack(spacing: 8) {
-                menuMetric("stats.today_recovered", value: model.todayWaitingText)
-                menuMetric("stats.today_completed", value: "\(model.todayCompletedBreaks)")
-                menuMetric("stats.weekly_completion", value: model.weeklyCompletionRateText)
-            }
             Divider()
             HStack {
                 Button("ui.settings") { presentSettings() }
                 Button(model.uiText(model.companionVisible ? "ui.hide_companion" : "ui.show_companion")) {
-                    model.companionVisible.toggle()
+                    let showing = !model.companionVisible
+                    if showing { closeMenu() }
+                    model.companionVisible = showing
                 }
                 Spacer()
-                // Explicit click opens the browser; the app itself still
-                // makes no outbound requests. Zero telemetry means this
-                // link is the only road user feedback can travel.
-                Button("ui.feedback") {
-                    NSWorkspace.shared.open(
-                        URL(string: "https://github.com/lttxzmj/sleepwing/discussions")!
-                    )
+                Menu {
+                    Button("ui.feedback") { model.openFeedbackPage() }
+                    Button("ui.quit") { NSApplication.shared.terminate(nil) }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.body)
+                        .frame(minWidth: 26, minHeight: 24)
                 }
-                Button("ui.quit") { NSApplication.shared.terminate(nil) }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel(Text("ui.more_actions"))
             }
         }
         .padding(16)
         .frame(width: 320)
         .background(rolePalette.screenWash)
         .tint(PerchTheme.brand)
-        .task { await model.refreshNotificationAuthorization() }
+        .onDisappear {
+            showsRunningTasks = false
+            showsOtherTasks = false
+        }
     }
 
     private var rolePalette: PerchTheme.RolePalette {
         PerchTheme.palette(for: model.displayedCompanionRole)
     }
 
-    private var sleepProtectionQuickControl: some View {
-        HStack(spacing: 8) {
-            Image(systemName: model.sleepProtectionActive ? "moon.zzz.fill" : "moon.zzz")
-                .foregroundStyle(model.sleepProtectionActive ? PerchTheme.working : .secondary)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.sleepProtectionActive ? model.uiText("sleep.menu_active") : model.uiText("settings.prevent_idle_sleep"))
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                if model.preventIdleSleepEnabled && !model.sleepProtectionActive {
-                    Text(model.sleepProtectionStatusText)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 6)
-            Toggle("", isOn: $model.preventIdleSleepEnabled)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-        }
-        .padding(9)
-        .perchCard(
-            radius: 10,
-            fill: (model.sleepProtectionActive ? PerchTheme.working : Color.secondary)
-                .opacity(model.sleepProtectionActive ? 0.08 : 0.05)
-        )
+    private func section(for task: AgentTaskSummary) -> AgentTaskInbox.MenuSection {
+        AgentTaskInbox.menuSection(phase: task.phase, muted: task.isMuted, stale: task.isSignalStale)
     }
 
-    private func menuMetric(_ title: LocalizedStringKey, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.caption2)
+    private func taskSectionTitle(_ title: LocalizedStringKey, count: Int) -> some View {
+        HStack {
+            Text(title).font(.subheadline.weight(.semibold))
+            Spacer()
+            Text(count, format: .number)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Text(value)
-                .font(.subheadline.weight(.semibold))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
-    private func activityColor(_ summary: ProviderActivitySummary) -> Color {
-        if summary.failureCount > 0 { return PerchTheme.danger }
-        if summary.attentionCount > 0 { return PerchTheme.attention }
-        return PerchTheme.working
+    private func taskDisclosure(
+        _ title: LocalizedStringKey, tasks: [AgentTaskSummary], isExpanded: Binding<Bool>
+    ) -> some View {
+        DisclosureGroup(isExpanded: isExpanded) {
+            taskRows(tasks).padding(.top, 4)
+        } label: {
+            taskSectionTitle(title, count: tasks.count)
+        }
     }
 
-    private func activityText(_ summary: ProviderActivitySummary) -> String {
-        if summary.failureCount > 0 {
-            return model.uiText("activity.error")
+    @ViewBuilder
+    private func taskRows(_ tasks: [AgentTaskSummary]) -> some View {
+        if tasks.count > 3 {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) { ForEach(tasks) { taskRow($0) } }
+            }
+            .frame(height: 112)
+        } else {
+            VStack(alignment: .leading, spacing: 4) { ForEach(tasks) { taskRow($0) } }
         }
-        if summary.attentionCount > 0 {
-            return model.uiText("activity.waiting")
-        }
-        return summary.workingCount > 1
-            ? model.uiText("activity.running_count").replacingOccurrences(
-                of: "{count}",
-                with: String(summary.workingCount)
-            )
-            : model.uiText("activity.running")
     }
 
     private func taskRow(_ task: AgentTaskSummary) -> some View {
@@ -225,17 +192,25 @@ private struct PerchMenuView: View {
                     .foregroundStyle(task.isMuted ? .tertiary : .secondary)
             }
             Spacer(minLength: 6)
-            if !task.isMuted, task.phase == .waitingForInput || task.phase == .failed {
+            if section(for: task) == .attention {
                 Button(model.taskReturnActionText(task)) {
                     model.focusTask(task)
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.mini)
+                .controlSize(.small)
+            } else if section(for: task) == .running, task.resumeURL != nil {
+                Button(model.taskReturnActionText(task)) {
+                    model.focusTask(task)
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
             }
             Button {
                 model.toggleTaskMute(task)
             } label: {
                 Image(systemName: task.isMuted ? "bell.fill" : "bell.slash")
+                    .frame(minWidth: 24, minHeight: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .help(model.uiText(task.isMuted ? "task.unmute" : "task.mute"))
@@ -251,40 +226,6 @@ private struct PerchMenuView: View {
         case .working: return PerchTheme.working
         case .idle, .done: return .secondary
         }
-    }
-
-    private var notificationInvitation: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("notification.optional_title", systemImage: "bell.badge")
-                .font(.subheadline.weight(.semibold))
-            Text("notification.optional_detail")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Button("notification.allow") {
-                Task { await model.requestNotificationPermissionFromUser() }
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .perchCard()
-    }
-
-    private var notificationWarning: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("notification.blocked_title", systemImage: "bell.slash.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(PerchTheme.danger)
-            Text("notification.blocked_detail")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("settings.open_notification_settings") {
-                model.openNotificationSettings()
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .perchCard(fill: PerchTheme.danger.opacity(0.08))
     }
 
     private var hookLostWarning: some View {
@@ -318,6 +259,11 @@ private struct PerchMenuView: View {
     }
 
     private func presentSettings() {
+        closeMenu()
+        SettingsWindowPresenter.open(model: model)
+    }
+
+    private func closeMenu() {
         // The window-style MenuBarExtra panel does not dismiss itself
         // when a button opens another window, so it would float over the
         // settings window it just spawned. `dismiss` handles it on
@@ -328,7 +274,93 @@ private struct PerchMenuView: View {
             .localizedCaseInsensitiveContains("menubarextra") {
             window.close()
         }
-        SettingsWindowPresenter.open(model: model)
+    }
+}
+
+struct TaskReturnReceipt: View {
+    @ObservedObject var model: PerchModel
+    let tasks: [AgentTaskSummary]
+
+    var body: some View {
+        if let notice = model.recentTaskReturnNotice(for: tasks) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(notice)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.taskReturnNeedsHelp {
+                    Button("feedback.task_report") { model.openFeedbackPage() }
+                        .buttonStyle(.link)
+                        .font(.caption2)
+                }
+            }
+        }
+    }
+}
+
+private struct IntegrationProgressLabel: View {
+    @ObservedObject var model: PerchModel
+    let provider: AgentProvider
+    @State private var showingHelp = false
+    @State private var copied = false
+
+    var body: some View {
+        let stage = model.integrationConnectionStage(for: provider)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(model.uiText(stage.titleKey))
+                .foregroundStyle(stage == .live ? PerchTheme.working : .secondary)
+            if stage == .live, let recent = model.lastRealStateText(for: provider) {
+                Text(recent).foregroundStyle(.secondary)
+            } else if stage == .awaitingRealState {
+                Text(model.connectionHelp(for: provider))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if stage == .awaitingRealState || stage == .checkFailed || stage == .receiverUnavailable {
+                Button("feedback.connection_help") {
+                    copied = false
+                    showingHelp = true
+                }
+                .buttonStyle(.link)
+            }
+        }
+        .font(.caption)
+        .sheet(isPresented: $showingHelp) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("feedback.connection_help").font(.headline)
+                if stage == .receiverUnavailable {
+                    Text("integration.health.receiver_unavailable_detail")
+                } else if stage == .checkFailed {
+                    Text("integration.health.failed_detail")
+                } else {
+                    Text(model.connectionHelp(for: provider))
+                }
+                Text("feedback.preview_detail")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(model.connectionFeedbackDraft(for: provider))
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .perchCard()
+                HStack {
+                    Button(model.uiText(copied ? "feedback.copied" : "feedback.copy_draft")) {
+                        let pasteboard = NSPasteboard.general
+                        pasteboard.clearContents()
+                        copied = pasteboard.setString(
+                            model.connectionFeedbackDraft(for: provider), forType: .string
+                        )
+                    }
+                    Button("feedback.open_discussions") { model.openFeedbackPage() }
+                    Spacer()
+                    Button("ui.done") { showingHelp = false }
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+            .padding(20)
+            .frame(width: 500)
+        }
     }
 }
 
@@ -1280,12 +1312,20 @@ struct SettingsView: View {
                 Text(model.uiText("integration.provider.\(provider.rawValue).detail"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if status == .installed {
+                    IntegrationProgressLabel(model: model, provider: provider)
+                } else if case let .failed(message) = status {
+                    Text(message).font(.caption).foregroundStyle(PerchTheme.danger)
+                    IntegrationProgressLabel(model: model, provider: provider)
+                }
             }
             Spacer()
             if status == .installed {
-                installedStatusLabel(provider: provider)
-                if model.verificationFailed(provider) {
-                    Button("integration.retry_verification") { model.verifyIntegration(provider) }
+                let stage = model.integrationConnectionStage(for: provider)
+                if stage == .readyToCheck || stage == .checkFailed {
+                    Button(model.uiText(stage == .checkFailed ? "integration.retry_verification" : "integration.check_one")) {
+                        model.verifyIntegration(provider)
+                    }
                         .buttonStyle(.borderless)
                 }
                 Button("integration.remove", role: .destructive) {
@@ -1299,41 +1339,11 @@ struct SettingsView: View {
         .padding(.vertical, 3)
     }
 
-    @ViewBuilder
-    private func installedStatusLabel(provider: AgentProvider) -> some View {
-        if model.lifecycleConnected(provider) {
-            HStack(spacing: 2) {
-                Image(systemName: "checkmark.circle.fill")
-                if let lastSeen = model.lastRealStateText(for: provider) {
-                    Text(lastSeen)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        } else if model.isVerifying(provider) {
-            ProgressView().controlSize(.small)
-        } else if model.verificationFailed(provider) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(PerchTheme.danger)
-                .font(.caption)
-                .help(model.uiText("integration.verification_failed"))
-        } else if model.relayVerified(provider) {
-            Image(systemName: "checkmark.circle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .help(model.uiText("integration.local_verified"))
-        } else {
-            Image(systemName: "hourglass")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .help(model.uiText("integration.awaiting_first_event"))
-        }
-    }
-
     private var integrationHealthSymbol: String {
         switch model.integrationHealthStage {
         case .receiverUnavailable: "bolt.horizontal.circle"
         case .notConnected: "link.badge.plus"
+        case .readyToCheck: "link"
         case .checking: "arrow.triangle.2.circlepath.circle"
         case .checkFailed: "exclamationmark.triangle.fill"
         case .awaitingRealState: "play.circle"
@@ -1344,7 +1354,7 @@ struct SettingsView: View {
     private var integrationHealthColor: Color {
         switch model.integrationHealthStage {
         case .receiverUnavailable, .checkFailed: PerchTheme.danger
-        case .notConnected: .secondary
+        case .notConnected, .readyToCheck: .secondary
         case .checking: PerchTheme.working
         case .awaitingRealState: PerchTheme.attention
         case .live: PerchTheme.working
@@ -1355,6 +1365,7 @@ struct SettingsView: View {
         switch model.integrationHealthStage {
         case .receiverUnavailable: "integration.health.receiver_unavailable"
         case .notConnected: "integration.health.not_connected"
+        case .readyToCheck: "integration.configured"
         case .checking: "integration.health.checking"
         case .checkFailed: "integration.health.failed"
         case .awaitingRealState: "integration.health.awaiting"
@@ -1366,6 +1377,7 @@ struct SettingsView: View {
         switch model.integrationHealthStage {
         case .receiverUnavailable: "integration.health.receiver_unavailable_detail"
         case .notConnected: "integration.health.not_connected_detail"
+        case .readyToCheck: "integration.configured_detail"
         case .checking: "integration.health.checking_detail"
         case .checkFailed: "integration.health.failed_detail"
         case .awaitingRealState: "integration.health.awaiting_detail"
@@ -1586,32 +1598,19 @@ private struct OnboardingView: View {
                 }
                 switch status {
                 case .installed:
-                    if model.lifecycleConnected(provider) {
-                        Text("integration.live").font(.caption).foregroundStyle(PerchTheme.working)
-                    } else if model.isVerifying(provider) {
-                        HStack(spacing: 5) {
-                            ProgressView().controlSize(.small)
-                            Text("integration.verifying")
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    } else if model.verificationFailed(provider) {
-                        Text("integration.verification_failed").font(.caption).foregroundStyle(PerchTheme.danger)
-                    } else if model.relayVerified(provider) {
-                        Text("integration.local_verified").font(.caption).foregroundStyle(PerchTheme.working)
-                    } else {
-                        Text("integration.awaiting_first_event").font(.caption).foregroundStyle(PerchTheme.attention)
-                    }
+                    IntegrationProgressLabel(model: model, provider: provider)
                 case .notInstalled:
                     Text("integration.not_installed").font(.caption).foregroundStyle(.secondary)
                 case let .failed(message):
                     Text(message).font(.caption).foregroundStyle(PerchTheme.danger)
+                    IntegrationProgressLabel(model: model, provider: provider)
                 }
             }
             Spacer()
             HStack {
-                if status == .installed, model.verificationFailed(provider) {
-                    Button("integration.retry_verification") {
+                let stage = model.integrationConnectionStage(for: provider)
+                if status == .installed, stage == .readyToCheck || stage == .checkFailed {
+                    Button(model.uiText(stage == .checkFailed ? "integration.retry_verification" : "integration.check_one")) {
                         model.verifyIntegration(provider)
                     }
                 }

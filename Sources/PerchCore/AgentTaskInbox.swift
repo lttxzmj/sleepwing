@@ -41,6 +41,21 @@ public struct AgentTaskInboxEntry: Equatable, Sendable {
 }
 
 public enum AgentTaskInbox {
+    public enum MenuSection: Equatable {
+        case attention
+        case running
+        case other
+    }
+
+    public static func menuSection(phase: AgentPhase, muted: Bool, stale: Bool) -> MenuSection {
+        guard !muted, !stale else { return .other }
+        switch phase {
+        case .waitingForInput, .failed: return .attention
+        case .working: return .running
+        case .idle, .done: return .other
+        }
+    }
+
     public static func entries(
         sessions: [AgentSessionKey: SessionState],
         mutedSessionKeys: Set<AgentSessionKey>

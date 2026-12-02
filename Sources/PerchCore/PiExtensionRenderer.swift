@@ -25,8 +25,31 @@ public enum PiExtensionRenderer {
         export default function (pi) {
           let lastRunFailed = false
           let lastLivenessSentAt = 0
+          let heartbeat
+          const pending = []
+          let delivering = false
+          const relay = \(relay)
+          const drain = () => {
+            if (delivering || pending.length === 0) return
+            delivering = true
+            const payload = pending.shift()
+            let finished = false
+            const finish = () => {
+              if (finished) return
+              finished = true
+              delivering = false
+              drain()
+            }
+            try {
+              const child = spawn("/bin/sh", [relay, "pi", payload], { stdio: "ignore", detached: true })
+              child.once("error", finish)
+              child.once("close", finish)
+              child.unref()
+            } catch {
+              finish()
+            }
+          }
           const send = (ctx, eventName) => {
-            const relay = \(relay)
             let sessionID = ""
             try {
               sessionID = ctx?.sessionManager?.getSessionId?.() ?? ""
@@ -34,19 +57,17 @@ public enum PiExtensionRenderer {
               return
             }
             if (typeof sessionID !== "string" || sessionID.length === 0) return
-            const payload = JSON.stringify({
+            // Relay processes may finish out of order if spawned together.
+            // The queue belongs to this Pi process, so separate terminals run independently.
+            if (pending.length >= 16) pending.shift()
+            pending.push(JSON.stringify({
               hook_event_name: eventName,
               session_id: sessionID,
               cwd: process.cwd(),
               tty: controllingTTY || undefined,
               timestamp: new Date().toISOString(),
-            })
-            try {
-              const child = spawn("/bin/sh", [relay, "pi", payload], { stdio: "ignore", detached: true })
-              child.unref()
-            } catch {
-              // Perch delivery is always best-effort and never blocks pi.
-            }
+            }))
+            drain()
           }
 
           // Long agent runs can stay inside one loop for many minutes. Turn and
@@ -59,11 +80,19 @@ public enum PiExtensionRenderer {
             send(ctx, eventName)
           }
 
-          pi.on("session_start", async (_event, ctx) => send(ctx, "SessionStart"))
+          const stopHeartbeat = () => {
+            clearInterval(heartbeat)
+            heartbeat = undefined
+          }
           pi.on("agent_start", async (_event, ctx) => {
+            stopHeartbeat()
             lastRunFailed = false
             lastLivenessSentAt = Date.now()
             send(ctx, "AgentStart")
+            // Streaming a single answer can outlast the stale-signal window
+            // without crossing any turn or tool boundary.
+            heartbeat = setInterval(() => sendLiveness(ctx, "AgentHeartbeat"), 30000)
+            heartbeat.unref()
           })
           pi.on("turn_start", async (_event, ctx) => sendLiveness(ctx, "TurnStart"))
           pi.on("tool_execution_start", async (_event, ctx) => sendLiveness(ctx, "ToolExecutionStart"))
@@ -73,10 +102,14 @@ public enum PiExtensionRenderer {
             lastRunFailed = assistant?.stopReason === "error" || assistant?.stopReason === "aborted"
           })
           pi.on("agent_settled", async (_event, ctx) => {
+            stopHeartbeat()
             send(ctx, lastRunFailed ? "AgentFailed" : "AgentSettled")
             lastRunFailed = false
           })
-          pi.on("session_shutdown", async (_event, ctx) => send(ctx, "SessionShutdown"))
+          pi.on("session_shutdown", async (_event, ctx) => {
+            stopHeartbeat()
+            send(ctx, "SessionShutdown")
+          })
         }
         """
     }

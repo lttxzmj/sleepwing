@@ -42,6 +42,7 @@ public struct CanonicalAgentEvent: Codable, Equatable, Sendable {
 public enum CanonicalAgentEventError: Error, Equatable {
     case providerMismatch
     case invalidPayload
+    case ignoredLifecycleEvent
 }
 
 public enum HookPayloadSanitizer {
@@ -57,6 +58,13 @@ public enum HookPayloadSanitizer {
             throw CanonicalAgentEventError.invalidPayload
         }
         let event = try HookEventAdapter.adapt(provider: provider, data: rawData, receivedAt: receivedAt)
+        // Older installed Pi extensions can still emit their startup hook
+        // after AgentStart. An opened shell is neither a stop nor a live task.
+        if provider == .pi,
+           event.sourceEventName == "sessionstart",
+           event.sessionID != IntegrationVerificationProbe.rawSessionID {
+            throw CanonicalAgentEventError.ignoredLifecycleEvent
+        }
         let taskIdentity = taskIdentity(provider: provider, rawData: rawData)
         let canonical = CanonicalAgentEvent(
             provider: provider,

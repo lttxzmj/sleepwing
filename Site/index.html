@@ -52,7 +52,7 @@
     { "@type": "Question", "name": "会拖慢我的 Agent 吗？", "acceptedAnswer": { "@type": "Answer", "text": "钩子投递是尽力而为的：即使 Sleepwing 没有运行，钩子也会立刻静默返回，绝不阻塞或影响宿主 Agent。" } },
     { "@type": "Question", "name": "能同时显示多只桌宠吗？", "acceptedAnswer": { "@type": "Answer", "text": "不能，这是有意的设计。无论连接多少个 Agent，桌面上始终只有一只伙伴代表全部状态，精确的分任务状态在菜单栏的任务收件箱里。" } },
     { "@type": "Question", "name": "健康提醒会不会很吵？", "acceptedAnswer": { "@type": "Answer", "text": "不会。提醒只在经验证的 Agent 工作时间达到阈值后出现，有每小时上限、勿扰时段和 10 分钟稍后提醒；没有排名、没有连续打卡、不奖励屏幕时间。" } },
-    { "@type": "Question", "name": "如何反馈问题或报告安全漏洞？", "acceptedAnswer": { "@type": "Answer", "text": "一般问题请提交 GitHub Issues；安全漏洞请使用仓库的私密安全通告渠道，不要在公开 Issue 中包含令牌、私有提示词或个人数据。" } }
+    { "@type": "Question", "name": "如何反馈问题或报告安全漏洞？", "acceptedAnswer": { "@type": "Answer", "text": "连接、任务跳转和建议请前往 GitHub 问答区。只需提供版本、AI 工具、终端以及预期和实际结果。安全漏洞请使用仓库的私密安全通告渠道。" } }
   ]
 }
 </script>
@@ -677,7 +677,7 @@ footer a{color:var(--text-2)} footer a:hover{color:var(--teal)}
       </details>
       <details>
         <summary><span data-l="zh">如何反馈问题或报告安全漏洞？</span><span data-l="en">How do I give feedback or report a vulnerability?</span></summary>
-        <div class="body"><p><span data-l="zh">一般问题与建议请提交 <a href="https://github.com/lttxzmj/sleepwing/issues">GitHub Issues</a>。安全漏洞请使用仓库的<a href="https://github.com/lttxzmj/sleepwing/security/advisories/new">私密安全通告</a>渠道，不要在公开 Issue 中包含令牌、私有提示词或个人数据。</span><span data-l="en">For general feedback, open a <a href="https://github.com/lttxzmj/sleepwing/issues">GitHub Issue</a>. For vulnerabilities, use the repository's <a href="https://github.com/lttxzmj/sleepwing/security/advisories/new">private security advisory</a> — never include tokens, private prompts, or personal data in a public issue.</span></p></div>
+        <div class="body"><p><span data-l="zh">连接、任务跳转和建议请到 <a href="https://github.com/lttxzmj/sleepwing/discussions/categories/q-a">GitHub 问答区</a>。留下 Sleepwing 版本、AI 工具、终端或应用、预期和实际结果即可。不要贴日志、提示词、代码、路径或令牌。安全漏洞请用<a href="https://github.com/lttxzmj/sleepwing/security/advisories/new">私密安全通告</a>。</span><span data-l="en">For connection, task return, and product feedback, use <a href="https://github.com/lttxzmj/sleepwing/discussions/categories/q-a">GitHub Q&amp;A</a>. Share the Sleepwing version, AI tool, terminal or app, expected result, and actual result. Leave out logs, prompts, code, paths, and tokens. Report vulnerabilities through a <a href="https://github.com/lttxzmj/sleepwing/security/advisories/new">private security advisory</a>.</span></p></div>
       </details>
     </div>
   </div>
@@ -729,7 +729,7 @@ footer a{color:var(--text-2)} footer a:hover{color:var(--teal)}
         <a href="https://github.com/lttxzmj/sleepwing/blob/main/CHANGELOG.md"><span data-l="zh">更新日志</span><span data-l="en">Changelog</span></a>
         <a href="#tutorial"><span data-l="zh">接入教程</span><span data-l="en">Setup tutorials</span></a>
         <a href="https://github.com/lttxzmj/sleepwing/blob/main/docs/UNINSTALL.md"><span data-l="zh">卸载指南</span><span data-l="en">Removal guide</span></a>
-        <a href="https://github.com/lttxzmj/sleepwing/issues"><span data-l="zh">反馈渠道</span><span data-l="en">Feedback</span></a>
+        <a href="https://github.com/lttxzmj/sleepwing/discussions/categories/q-a"><span data-l="zh">反馈渠道</span><span data-l="en">Feedback</span></a>
         <a href="https://github.com/lttxzmj/sleepwing/security/advisories/new"><span data-l="zh">报告安全漏洞</span><span data-l="en">Report a vulnerability</span></a>
       </div>
     </div>
@@ -762,7 +762,7 @@ footer a{color:var(--text-2)} footer a:hover{color:var(--teal)}
       <li><a href="https://github.com/lttxzmj/sleepwing/blob/main/PRIVACY.md" data-l="en">Privacy</a></li>
       <li><a href="https://github.com/lttxzmj/sleepwing/blob/main/SECURITY.md"><span data-l="zh">安全</span><span data-l="en">Security</span></a></li>
       <li><a href="https://github.com/lttxzmj/sleepwing/blob/main/CHANGELOG.md"><span data-l="zh">更新日志</span><span data-l="en">Changelog</span></a></li>
-      <li><a href="https://github.com/lttxzmj/sleepwing/issues"><span data-l="zh">反馈</span><span data-l="en">Feedback</span></a></li>
+      <li><a href="https://github.com/lttxzmj/sleepwing/discussions/categories/q-a"><span data-l="zh">反馈</span><span data-l="en">Feedback</span></a></li>
     </ul>
   </div>
 </footer>
@@ -771,9 +771,9 @@ footer a{color:var(--text-2)} footer a:hover{color:var(--teal)}
 /* Release metadata: fill downloadUrl and sha256 from release-manifest.json
    when publishing a build. Empty values keep the button in "coming soon". */
 const PERCH_RELEASE = {
-  version: "0.6.6 Beta (23)",
-  downloadUrl: "https://github.com/lttxzmj/sleepwing/releases/download/v0.6.6-beta.1/Sleepwing-0.6.6-23-beta-macOS-arm64.zip",
-  sha256: "e591aef0f4dfb8d41b5cfa1342c36e52329d7c43141375ee3f81643b9e66ceb1"
+  version: "0.6.8 Beta (26)",
+  downloadUrl: "https://github.com/lttxzmj/sleepwing/releases/download/v0.6.8-beta.1/Sleepwing-0.6.8-26-beta-macOS-arm64.zip",
+  sha256: "01c850aece13f60961b4b0ab34d02bcca2ece095e568c9c78fa3b6e3e39d9cd2"
 };
 
 (function () {

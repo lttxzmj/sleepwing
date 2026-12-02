@@ -3,6 +3,7 @@ import Foundation
 public enum IntegrationConnectionStage: Equatable, Sendable {
     case receiverUnavailable
     case notConnected
+    case readyToCheck
     case checking
     case checkFailed
     case awaitingRealState
@@ -42,7 +43,7 @@ public enum IntegrationConnectionPolicy {
         guard signals.isInstalled else { return .notConnected }
         if signals.isChecking { return .checking }
         if signals.relayVerified { return .awaitingRealState }
-        return .checking
+        return .readyToCheck
     }
 
     public static func overallStage(
@@ -54,6 +55,7 @@ public enum IntegrationConnectionPolicy {
         guard !connectedStages.isEmpty else { return .notConnected }
         if connectedStages.contains(.checkFailed) { return .checkFailed }
         if connectedStages.contains(.checking) { return .checking }
+        if connectedStages.contains(.readyToCheck) { return .readyToCheck }
         if connectedStages.contains(.awaitingRealState) { return .awaitingRealState }
         return .live
     }

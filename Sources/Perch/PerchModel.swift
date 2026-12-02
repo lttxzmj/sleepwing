@@ -10,6 +10,20 @@ import UniformTypeIdentifiers
 import UserNotifications
 import PerchCore
 
+extension IntegrationConnectionStage {
+    var titleKey: String {
+        switch self {
+        case .receiverUnavailable: "integration.health.receiver_unavailable"
+        case .notConnected: "integration.not_installed"
+        case .readyToCheck: "integration.configured"
+        case .checking: "integration.verifying"
+        case .checkFailed: "integration.verification_failed"
+        case .awaitingRealState: "integration.local_verified"
+        case .live: "integration.live"
+        }
+    }
+}
+
 private let voiceLogger = Logger(subsystem: "app.sleepwing.Perch", category: "pet-voice")
 /// Phase transitions were invisible in production, which left "the pet
 /// disagrees with my agent" impossible to reproduce after the fact. Provider,
@@ -226,6 +240,9 @@ final class PerchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     private var companionChatTranscript: [(user: String, pet: String)] = []
     @Published private(set) var customPetStatusIsError = false
     @Published private(set) var taskReturnNotice: String?
+    @Published private(set) var taskReturnNeedsHelp = false
+    private var taskReturnKey: AgentSessionKey?
+    private var taskReturnRequest = UUID()
     @Published private(set) var receiverReady = false
     @Published private(set) var lifecycleConnectedProviders: Set<AgentProvider> = []
     @Published private(set) var lastLifecycleEventAt: [AgentProvider: Date] = [:]
@@ -261,7 +278,10 @@ final class PerchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
         }
     }
     @Published var companionWindowAnchorEnabled = false {
-        didSet { if listener != nil { needsPersist = true } }
+        didSet {
+            if oldValue != companionWindowAnchorEnabled { companionController?.resetManualPlacement() }
+            if listener != nil { needsPersist = true }
+        }
     }
     /// Off by default: the pet yields full-screen apps and surfaces over
     /// them only while an agent needs the user (attention-priority).
@@ -776,36 +796,87 @@ final class PerchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     }
     @discardableResult
     func focusTask(_ task: AgentTaskSummary) -> Bool {
+        taskReturnKey = task.key
+        taskReturnNeedsHelp = false
+        let request = UUID()
+        taskReturnRequest = request
         if let value = task.resumeURL, let url = URL(string: value) {
-            // A terminal tab is selected in place via scripting; every
-            // other route is a URL the owning app resolves itself.
-            let opened = url.scheme == "perch-tty"
-                ? url.host.map(TerminalTabRouter.focusTab(ttyName:)) ?? false
-                : NSWorkspace.shared.open(url)
-            if opened {
-                taskReturnNotice = replace(
-                    localizedString("task.opened_exact"),
-                    values: ["task": taskTitle(task)]
-                )
+            if url.scheme == "perch-tty", let ttyName = url.host {
+                setTaskReturnNotice("task.opening", task: task)
+                TerminalTabRouter.enqueueFocus(ttyName: ttyName) { [weak self] outcome in
+                    guard let self, self.taskReturnRequest == request else { return }
+                    switch outcome {
+                    case .focused:
+                        self.setTaskReturnNotice("task.opened_exact", task: task)
+                    case .paneSelected:
+                        self.taskReturnNeedsHelp = true
+                        self.setTaskReturnNotice("task.pane_selected", task: task)
+                    case .notLocated:
+                        self.focusTaskProviderFallback(task)
+                    }
+                }
+                return true
+            } else if url.scheme == "codex", NSWorkspace.shared.open(url) {
+                // The URL handler acknowledges dispatch, not which task
+                // its UI finally displayed.
+                setTaskReturnNotice("task.open_requested", task: task)
                 return true
             }
         }
-        let activated = focusProvider(task.provider)
-        taskReturnNotice = activated
-            ? replace(
-                localizedString("task.opened_provider_only"),
-                values: ["provider": providerDisplayName(task.provider)]
-            )
-            : replace(
-                localizedString("task.open_failed"),
-                values: ["provider": providerDisplayName(task.provider)]
-            )
-        if !activated {
-            // The click happened at the pet; the answer must appear at
-            // the pet, not only in the menu-bar inbox.
-            presentCompanionChat(taskReturnNotice ?? "")
-        }
+        return focusTaskProviderFallback(task)
+    }
+
+    @discardableResult
+    private func focusTaskProviderFallback(_ task: AgentTaskSummary) -> Bool {
+        let activated = focusProvider(task.provider, mayUseTerminal: task.resumeURL == nil)
+        taskReturnNeedsHelp = true
+        setTaskReturnNotice(activated ? "task.opened_provider_only" : "task.open_failed", task: task)
         return activated
+    }
+
+    private func setTaskReturnNotice(_ key: String, task: AgentTaskSummary) {
+        taskReturnNotice = replace(
+            localizedString(key),
+            values: ["task": taskTitle(task), "provider": providerDisplayName(task.provider)]
+        )
+    }
+
+    func recentTaskReturnNotice(for tasks: [AgentTaskSummary]) -> String? {
+        guard tasks.contains(where: { $0.key == taskReturnKey }) else { return nil }
+        return taskReturnNotice
+    }
+
+    func openFeedbackPage() {
+        guard let url = URL(string: "https://github.com/lttxzmj/sleepwing/discussions/categories/q-a")
+        else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func connectionHelp(for provider: AgentProvider) -> String {
+        switch provider {
+        case .codex: uiText("integration.awaiting_first_event_detail")
+        case .cursor: uiText("integration.next.cursor")
+        case .claude: uiText("integration.next.claude")
+        case .gemini: uiText("integration.next.gemini")
+        case .opencode: uiText("integration.next.opencode")
+        case .pi: uiText("integration.next.pi")
+        case .trae: uiText("integration.next.trae")
+        }
+    }
+
+    func connectionFeedbackDraft(for provider: AgentProvider) -> String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+        let stage = integrationConnectionStage(for: provider)
+        return replace(
+            uiText("feedback.connection_draft"),
+            values: [
+                "version": "\(version) (\(build))",
+                "macos": ProcessInfo.processInfo.operatingSystemVersionString,
+                "provider": providerDisplayName(provider),
+                "state": uiText(stage.titleKey),
+            ]
+        )
     }
     func taskReturnActionText(_ task: AgentTaskSummary) -> String {
         if task.resumeURL != nil {
@@ -915,7 +986,7 @@ final class PerchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     }
 
     @discardableResult
-    private func focusProvider(_ provider: AgentProvider) -> Bool {
+    private func focusProvider(_ provider: AgentProvider, mayUseTerminal: Bool = true) -> Bool {
         let (appNames, terminalHosted) = providerHostApps(provider)
         let running = NSWorkspace.shared.runningApplications
         for name in appNames {
@@ -925,21 +996,11 @@ final class PerchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
                 return application.activate(options: [.activateAllWindows])
             }
         }
-        guard terminalHosted else { return false }
-        // Activating an app that is already frontmost changes nothing on
-        // screen — from the click site that reads as a dead button. Say
-        // where the session lives instead of silently "succeeding".
+        guard terminalHosted, mayUseTerminal else { return false }
         func activateTerminal(_ application: NSRunningApplication) -> Bool {
             if application.bundleIdentifier != nil,
                application.bundleIdentifier
                    == NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
-                presentCompanionChat(replace(
-                    localizedString("task.open_terminal_here"),
-                    values: [
-                        "provider": providerDisplayName(provider),
-                        "terminal": application.localizedName ?? "terminal",
-                    ]
-                ))
                 return true
             }
             return application.activate(options: [.activateAllWindows])
@@ -2284,7 +2345,10 @@ final class PerchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
         }
         let server = LocalEventServer(
             onEvent: { [weak self] event in
-                Task { @MainActor in self?.ingest(event) }
+                DispatchQueue.main.async {
+                    guard let self, self.receiverGeneration == generation else { return }
+                    self.ingest(event)
+                }
             },
             onStateChange: { [weak self] state in
                 Task { @MainActor in

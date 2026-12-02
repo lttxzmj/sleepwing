@@ -10,10 +10,11 @@ public enum AgentTaskLabelNormalizer {
         guard var candidate = value?.precomposedStringWithCanonicalMapping else {
             return nil
         }
+        candidate = decodeEscapesIfNeeded(candidate)
+        candidate = stripClientEnvelopes(candidate)
         if kind == .prompt {
             candidate = promptCandidate(from: candidate) ?? ""
         }
-        candidate = decodeEscapesIfNeeded(candidate)
         candidate = stripMarkdownPrefix(candidate)
         candidate = collapseWhitespace(candidate)
         candidate = stripConversationalPrefix(candidate)
@@ -37,6 +38,24 @@ public enum AgentTaskLabelNormalizer {
         let clipped = String(candidate.prefix(maximumLength))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return clipped.isEmpty ? nil : clipped
+    }
+
+    /// Codex can pass structured client replies as a user-prompt event.
+    /// Neither the envelope tag nor its payload is a user-facing task title.
+    private static func stripClientEnvelopes(_ value: String) -> String {
+        var result = value
+        for tag in ["send_user_message_question_reply", "environment_context"] {
+            while let opening = result.range(of: "<\(tag)>", options: .caseInsensitive) {
+                let closing = result.range(
+                    of: "</\(tag)>",
+                    options: .caseInsensitive,
+                    range: opening.upperBound..<result.endIndex
+                )
+                result.replaceSubrange(opening.lowerBound..<(closing?.upperBound ?? result.endIndex), with: "\n")
+            }
+            result = result.replacingOccurrences(of: "</\(tag)>", with: "\n", options: .caseInsensitive)
+        }
+        return result
     }
 
     private static func promptCandidate(from value: String) -> String? {

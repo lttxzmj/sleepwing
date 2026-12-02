@@ -4,6 +4,28 @@ All notable user-facing changes to Sleepwing are documented here.
 
 ## [Unreleased]
 
+## [0.6.8-beta.1] - 2026-12-02
+
+- Put tasks needing attention first in the menu; running and muted tasks expand
+  on demand. Notifications, sleep controls, and full stats remain in Settings.
+- Showing the desktop companion closes the menu. Drag the character itself;
+  moving it no longer competes with click or hold-to-talk.
+- Parallel Pi tasks no longer disappear if an older startup event arrives late.
+  Active Pi turns send a lightweight heartbeat during long streams.
+- Task return now selects the verified tmux pane before asking the terminal to
+  focus it. Timeouts no longer block the app, and a partial jump is reported as such.
+- When a user opens a task, signed builds can request macOS permission to bring
+  Terminal or iTerm2 forward. This does not grant permission automatically.
+
+- Task return now verifies the active tmux pane before reporting success. A
+  selected pane without terminal focus, an app-only fallback, and a failed
+  lookup each report a different result. Codex deep links acknowledge the
+  request without claiming the host confirmed navigation.
+- Connections and onboarding distinguish saved configuration, a local check,
+  and the first real task. Pending connections show tool-specific instructions
+  and can preview a minimal feedback draft before sharing.
+- The app and download page direct general feedback to GitHub Q&A. No draft
+  is sent automatically, and private security reports stay separate.
 - Public beta distribution and lifecycle acceptance remain release gates; see
   [the release checklist](docs/RELEASE_CHECKLIST.md).
 
@@ -22,7 +44,7 @@ All notable user-facing changes to Sleepwing are documented here.
 
 ### Added
 
-- `ttyfocus`, a standalone MIT command that focuses the terminal tab or tmux
+- `ttyfocus`, a standalone command that focuses the terminal tab or tmux
   pane owning a tty device. It is the one hard part of any agent-notification
   script and nobody publishes it; cross-platform notifiers cannot do it
   because the only reliable mechanism is macOS-native. Exit codes let a
